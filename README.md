@@ -38,6 +38,7 @@ web/index.html   the page (inline CSS, no assets, no JS)
 nginx.conf       the whole server config: listen 8080, /healthz, no caching
 Dockerfile       nginxinc/nginx-unprivileged + the two files above
 smoke-test.sh    local build-and-run smoke test
+.woodpecker/     Woodpecker CI: lint, test, build+deploy
 ```
 
 ## Why unprivileged nginx on 8080
@@ -47,6 +48,10 @@ listens on 8080 instead. That is the same shape as `slop-hello`, and it means
 the container needs no privileged port, no `NET_BIND_SERVICE` and no
 `runAsUser` juggling at deploy time.
 
-## Not in this repo
+## CI
 
-CI (build + publish) and the Kubernetes manifests are separate tickets.
+Woodpecker workflows in `.woodpecker/`: `lint.yaml` (estate template, verbatim),
+`test.yaml` (static greps + build-and-run smoke check, on PRs and master pushes),
+`build.yaml` (build-and-push on beefcake-ci-1's dockerd, then a `wp-kustomize-deploy`
+stamp into home-ops, master pushes only). The Kubernetes manifests live in
+`initialed85/home-ops` under `clusters/dev/applications/hello/`.
