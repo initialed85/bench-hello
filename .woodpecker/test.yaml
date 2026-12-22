@@ -1,0 +1,67 @@
+# Lean native tests for bench-hello: static greps plus one build-and-run smoke check.
+#
+# Why this is its own workflow and not a step in build.yaml:
+#
+#   - build.yaml is the build+deploy pipeline: it needs `trusted.security` (the privileged docker
+#     build), the `dockerhub` and `home-ops-deploy-key` secrets, and it only runs on master pushes.
+#     A PR must not need any of that, and a PR must not push an image or touch home-ops.
+#   - The tests are the cheap, fast gate the epic calls for — grep the page and the Dockerfile for the
+#     things that are easy to get quietly wrong, then build the image and ask it for `/` and `/healthz`
+#     from inside the container. No test harness, no registry, no secrets: the image-smoke step only
+#     talks to beefcake-ci-1's dockerd (`DOCKER_HOST=tcp://docker-beefcake-ci-1:2375`, the same daemon
+#     build.yaml uses) and never pushes anything.
+#   - The probes run with `docker exec ... wget` inside the container, not against a published port:
+#     the step pod has no business reaching the daemon's host ports, and the nginx image already ships
+#     busybox `wget` (its HEALTHCHECK uses it). The same checks, plus a few more, run locally with
+#     `./smoke-test.sh`.
+#
+# The linter gate (lint.yaml) stays a separate, fixed workflow; this file is the test gate.
+steps:
+  - name: static-checks
+    image: docker.io/library/alpine:latest
+    commands:
+      # The page: the whole product, in one file.
+      - grep -q 'Hello, world' web/index.html
+      - grep -q '<title>Hello, world</title>' web/index.html
+      # The Dockerfile: unprivileged base, non-root user, probe, and the two files it must copy in.
+      - grep -q '^FROM docker.io/nginxinc/nginx-unprivileged:1.27-alpine' Dockerfile
+      - grep -q '^USER 101' Dockerfile
+      - grep -q '^EXPOSE 8080' Dockerfile
+      - grep -q 'COPY nginx.conf /etc/nginx/conf.d/default.conf' Dockerfile
+      - grep -q 'COPY web/ /usr/share/nginx/html/' Dockerfile
+      - grep -q 'HEALTHCHECK' Dockerfile
+      - grep -q '/healthz' Dockerfile
+      # The server config: unprivileged port, exact-match health endpoint, quiet probe logs.
+      - grep -q 'listen 8080;' nginx.conf
+      - grep -q 'location = /healthz' nginx.conf
+      - grep -q 'access_log off;' nginx.conf
+
+  - name: image-smoke
+    image: docker.io/library/docker:cli
+    privileged: true
+    depends_on:
+      - static-checks
+    environment:
+      DOCKER_HOST: tcp://docker-beefcake-ci-1:2375
+    commands:
+      - |-
+        set -eu
+        IMAGE=bench-hello:ci-$CI_COMMIT_SHA
+        CONTAINER=bench-hello-ci
+        docker build -t "$IMAGE" .
+        docker run -d --name "$CONTAINER" -p 18080:8080 "$IMAGE"
+        trap 'docker rm -f "$CONTAINER" >/dev/null 2>&1 || true' EXIT
+        UP=0
+        for i in $(seq 1 30); do
+          if docker exec "$CONTAINER" wget -qO- http://127.0.0.1:8080/healthz >/dev/null 2>&1; then UP=1; break; fi
+          sleep 0.5
+        done
+        if [ "$UP" -ne 1 ]; then echo "FAIL: /healthz did not come up"; docker logs "$CONTAINER" || true; exit 1; fi
+        docker exec "$CONTAINER" wget -qO- http://127.0.0.1:8080/ | grep -q 'Hello, world'
+        docker exec "$CONTAINER" wget -qO- http://127.0.0.1:8080/healthz | grep -q '^ok$'
+        test "$(docker exec "$CONTAINER" id -u)" = "101"
+
+when:
+  - event: pull_request
+  - event: push
+    branch: master

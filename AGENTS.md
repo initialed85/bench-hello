@@ -11,5 +11,6 @@ assets, no cookies/analytics/third-party requests. One page: `web/index.html`
 - Image: `docker.io/initialed85/bench-hello-frontend`.
 - Test locally with `./smoke-test.sh` (builds, runs, checks `/` and `/healthz`).
 
-CI and deploy manifests are separate tickets; do not add a backend, database,
-extra pages, or a JS framework here.
+CI is `.woodpecker/` (lint/test/build, Woodpecker on home-dev); the deploy
+manifests live in `initialed85/home-ops` (`clusters/dev/applications/hello/`).
+Do not add a backend, database, extra pages, or a JS framework here.
